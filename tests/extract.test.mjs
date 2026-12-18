@@ -99,7 +99,7 @@ after(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 
-test('preview, extraction, naming, hierarchy and collision handling', async () => {
+test('preview, extraction, folder-based output and same-folder disambiguation', async () => {
   const manager = new ExtractionManager({ workspaceRoot: root });
   const preview = await manager.preview({ inputDir: 'input', outputDir: 'output', frameRate: '2' });
   assert.equal(preview.videosFound, 8);
@@ -131,31 +131,33 @@ test('preview, extraction, naming, hierarchy and collision handling', async () =
   assert.equal(jpgs.length, 30);
   assert.ok(all.every((file) => !file.includes('.video-frame-extractor-')));
 
-  const mainDir = path.join(job.runDir, 'main');
-  const mainNames = (await fs.readdir(mainDir)).sort();
+  const relativeDirs = [...new Set(jpgs.map((file) => path.relative(job.runDir, path.dirname(file)) || '.'))].sort();
+  assert.deepEqual(relativeDirs, ['.', 'folder', path.join('素材 A', '子目录 && 空格')].sort());
+
+  const mainNames = (await fs.readdir(job.runDir)).filter((name) => name.startsWith('main.mp4__')).sort();
   assert.deepEqual(mainNames, [
-    '000001_t00-00-00.000.jpg',
-    '000002_t00-00-00.500.jpg',
-    '000003_t00-00-01.000.jpg',
-    '000004_t00-00-01.500.jpg',
-    '000005_t00-00-02.000.jpg',
-    '000006_t00-00-02.500.jpg',
+    'main.mp4__000001_t00-00-00.000.jpg',
+    'main.mp4__000002_t00-00-00.500.jpg',
+    'main.mp4__000003_t00-00-01.000.jpg',
+    'main.mp4__000004_t00-00-01.500.jpg',
+    'main.mp4__000005_t00-00-02.000.jpg',
+    'main.mp4__000006_t00-00-02.500.jpg',
   ]);
-  const jpeg = await fs.readFile(path.join(mainDir, mainNames[0]));
+  const jpeg = await fs.readFile(path.join(job.runDir, mainNames[0]));
   assert.equal(jpeg[0], 0xff);
   assert.equal(jpeg[1], 0xd8);
   assert.equal(jpeg[2], 0xff);
 
-  assert.ok(await exists(path.join(job.runDir, '素材 A', '子目录 && 空格', 'clip', '000006_t00-00-02.500.jpg')));
-  assert.ok(await exists(path.join(job.runDir, 'folder', 'inner', '000001_t00-00-00.000.jpg')));
-  assert.ok(await exists(path.join(job.runDir, 'folder__mp4', '000001_t00-00-00.000.jpg')));
-  assert.ok(!(await fs.readdir(path.join(job.runDir, 'folder'))).some((name) => name.endsWith('.jpg')));
+  assert.ok(await exists(path.join(job.runDir, '素材 A', '子目录 && 空格', '000006_t00-00-02.500.jpg')));
+  assert.ok(await exists(path.join(job.runDir, 'folder', '000001_t00-00-00.000.jpg')));
+  assert.equal((await fs.readdir(path.join(job.runDir, 'folder'))).filter((name) => name.endsWith('.jpg')).length, 6);
 
-  assert.ok(await exists(path.join(job.runDir, 'same', '000002_t00-00-00.500.jpg')));
-  assert.ok(await exists(path.join(job.runDir, 'same__mp4', '000002_t00-00-00.500.jpg')));
-  assert.ok(await exists(path.join(job.runDir, 'low', '000002_t00-00-00.500.jpg')));
+  assert.ok(await exists(path.join(job.runDir, 'same.mp4__000002_t00-00-00.500.jpg')));
+  assert.ok(await exists(path.join(job.runDir, 'same.mov__000002_t00-00-00.500.jpg')));
+  assert.ok(await exists(path.join(job.runDir, 'low.mp4__000002_t00-00-00.500.jpg')));
+  assert.ok(await exists(path.join(job.runDir, 'folder.mp4__000001_t00-00-00.000.jpg')));
   for (const file of jpgs) {
-    assert.match(path.basename(file), /^\d{6}_t\d{2}-\d{2}-\d{2}\.\d{3}\.jpg$/);
+    assert.match(path.basename(file), /^(?:.+\.(?:mp4|mov)__)?\d{6}_t\d{2}-\d{2}-\d{2}\.\d{3}\.jpg$/);
   }
 });
 
@@ -171,7 +173,7 @@ test('frame rate above source rate never invents frames', async () => {
   assert.equal(job.videosSucceeded, 1);
   assert.equal(job.framesWritten, 10);
   assert.equal(job.notes.length, 1);
-  assert.ok(await exists(path.join(job.runDir, 'low', '000010_t00-00-00.900.jpg')));
+  assert.ok(await exists(path.join(job.runDir, '000010_t00-00-00.900.jpg')));
 });
 
 test('a fractional target rate does not collapse to every second source frame', async () => {
@@ -184,7 +186,7 @@ test('a fractional target rate does not collapse to every second source frame', 
   const job = await waitForTerminal(manager);
   assert.equal(job.status, 'completed');
   assert.equal(job.framesWritten, 72);
-  const names = (await fs.readdir(path.join(job.runDir, 'main'))).sort();
+  const names = (await fs.readdir(job.runDir)).filter((name) => name.endsWith('.jpg')).sort();
   assert.equal(names.length, 72);
   assert.equal(names[1], '000002_t00-00-00.067.jpg');
   assert.equal(names[2], '000003_t00-00-00.100.jpg');

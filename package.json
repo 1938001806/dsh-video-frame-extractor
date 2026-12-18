@@ -1,6 +1,6 @@
 {
   "name": "@local/video-frame-extractor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "按目标帧率把文件夹里的视频递归抽成图片，保留目录层级，每次运行写入新的时间目录。",
   "repository": {

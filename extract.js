@@ -364,46 +364,23 @@ function pathKey(relativePath) {
   return relativePath.split(path.sep).join('/').toLowerCase();
 }
 
-function allocateVideoFolders(valid) {
-  const occupied = new Set();
-  const byRelativePath = new Map();
-  const ordered = [...valid].sort((a, b) => {
-    const dirA = path.dirname(a.relativePath);
-    const dirB = path.dirname(b.relativePath);
-    const depthA = dirA === '.' ? 0 : dirA.split(path.sep).length;
-    const depthB = dirB === '.' ? 0 : dirB.split(path.sep).length;
-    return depthB - depthA || a.relativePath.localeCompare(b.relativePath, undefined, { numeric: true });
-  });
-
-  for (const item of ordered) {
-    const directory = path.dirname(item.relativePath);
-    const extension = path.extname(item.relativePath);
-    const stem = safeSegment(path.basename(item.relativePath, extension));
-    const extensionSlug = extension.replace(/^\./, '').toLowerCase() || 'video';
-    for (let n = 0; n < 10_000; n += 1) {
-      const leaf = n === 0
-        ? stem
-        : n === 1
-          ? `${stem}__${extensionSlug}`
-          : `${stem}__${extensionSlug}__${n}`;
-      const candidate = directory === '.' ? leaf : path.join(directory, leaf);
-      const key = pathKey(candidate);
-      if (!occupied.has(key)) {
-        occupied.add(key);
-        let parent = path.dirname(candidate);
-        while (parent && parent !== '.') {
-          occupied.add(pathKey(parent));
-          parent = path.dirname(parent);
-        }
-        byRelativePath.set(item.relativePath, candidate);
-        break;
-      }
-    }
-    if (!byRelativePath.has(item.relativePath)) {
-      throw new Error(`无法为视频分配输出文件夹：${item.relativePath}`);
-    }
+function planVideoDestinations(valid) {
+  const folderCounts = new Map();
+  for (const item of valid) {
+    const key = pathKey(path.dirname(item.relativePath));
+    folderCounts.set(key, (folderCounts.get(key) ?? 0) + 1);
   }
-  return byRelativePath;
+
+  const destinations = new Map();
+  for (const item of valid) {
+    const directory = path.dirname(item.relativePath);
+    const sharedFolder = folderCounts.get(pathKey(directory)) > 1;
+    destinations.set(item.relativePath, {
+      relativeDirectory: directory === '.' ? '' : directory,
+      filePrefix: sharedFolder ? `${safeSegment(path.basename(item.relativePath))}__` : '',
+    });
+  }
+  return destinations;
 }
 
 function localTimestamp(date) {
@@ -443,6 +420,7 @@ export function extractFrames({
   streamIndex,
   frameRate,
   stagingDir,
+  filePrefix = '',
   signal,
   onProgress,
 }) {
@@ -577,7 +555,7 @@ export function extractFrames({
           }
           for (let index = 0; index < names.length; index += 1) {
             const from = path.join(stagingDir, names[index]);
-            const to = path.join(stagingDir, `${String(index + 1).padStart(6, '0')}_t${frameTimeLabel(times[index])}.jpg`);
+            const to = path.join(stagingDir, `${filePrefix}${String(index + 1).padStart(6, '0')}_t${frameTimeLabel(times[index])}.jpg`);
             await fs.rename(from, to);
           }
           finish(resolve, { frameCount: names.length });
@@ -766,7 +744,7 @@ export class ExtractionManager {
       job.runDir = runDir;
       job.runDirectoryName = runDirectoryName;
 
-      const targetMap = allocateVideoFolders(valid);
+      const destinations = planVideoDestinations(valid);
       const stagingRoot = path.join(runDir, `.video-frame-extractor-${job.id}`);
       await fs.mkdir(stagingRoot, { recursive: true });
 
@@ -784,8 +762,10 @@ export class ExtractionManager {
             estimatedFrames: item.estimatedFrames,
           };
           job.framesWritten = job.completedFrames;
-          const targetRelative = targetMap.get(item.relativePath);
-          const finalDir = path.join(runDir, targetRelative);
+          const destination = destinations.get(item.relativePath);
+          const finalDir = destination.relativeDirectory
+            ? path.join(runDir, destination.relativeDirectory)
+            : runDir;
           const stagingDir = path.join(stagingRoot, String(index + 1));
           let count = 0;
           try {
@@ -794,6 +774,7 @@ export class ExtractionManager {
               streamIndex: item.streamIndex,
               frameRate: params.frameRate,
               stagingDir,
+              filePrefix: destination.filePrefix,
               signal,
               onProgress: (frames) => {
                 count = frames;
@@ -803,8 +784,27 @@ export class ExtractionManager {
             });
             if (signal.aborted) throw abortError();
             count = result.frameCount;
-            await fs.mkdir(path.dirname(finalDir), { recursive: true });
-            await fs.rename(stagingDir, finalDir);
+            await fs.mkdir(finalDir, { recursive: true });
+            const stagedFiles = await fs.readdir(stagingDir, { withFileTypes: true });
+            const movedFiles = [];
+            try {
+              for (const stagedFile of stagedFiles) {
+                if (!stagedFile.isFile()) continue;
+                const from = path.join(stagingDir, stagedFile.name);
+                const to = path.join(finalDir, stagedFile.name);
+                if (await statIfExists(to)) {
+                  throw new Error(`目标文件已存在，未覆盖：${to}`);
+                }
+                await fs.rename(from, to);
+                movedFiles.push(to);
+              }
+            } catch (moveError) {
+              for (const movedFile of movedFiles) {
+                await fs.rm(movedFile, { force: true }).catch(() => {});
+              }
+              throw moveError;
+            }
+            await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
             job.completedFrames += count;
             job.framesWritten = job.completedFrames;
             job.videosSucceeded += 1;
