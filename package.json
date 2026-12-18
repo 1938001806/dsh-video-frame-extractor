@@ -1,0 +1,47 @@
+{
+  "name": "@local/video-frame-extractor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "按目标帧率把文件夹里的视频递归抽成图片，保留目录层级，每次运行写入新的时间目录。",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/1938001806/dsh-video-frame-extractor.git"
+  },
+  "homepage": "https://github.com/1938001806/dsh-video-frame-extractor",
+  "bugs": {
+    "url": "https://github.com/1938001806/dsh-video-frame-extractor/issues"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "extract.js",
+    "http.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "dependencies": {
+    "@ffprobe-installer/ffprobe": "^2.1.2",
+    "ffmpeg-static-electron-v5-win32-x64": "^5.2.5"
+  }
+}

@@ -1,0 +1,4 @@
+- insert:
+    - id: video-frame-extractor
+      name: '@local/video-frame-extractor'
+      config: {}
